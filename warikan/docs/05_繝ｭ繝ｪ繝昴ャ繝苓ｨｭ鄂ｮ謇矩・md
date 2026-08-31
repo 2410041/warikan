@@ -1,0 +1,103 @@
+# ロリポップ設置手順
+
+## 0. 事前準備
+
+- ロリポップのFTP情報(またはロリポップFTPの管理画面)
+- MySQLデータベース(ユーザー専用ページ → サーバーの管理・設定 → データベース)
+- PC に Node.js 18以上(Reactのビルドに使用。ビルドは自分のPCで行い、
+  出来上がった静的ファイルだけをアップロードします。ロリポップにNode.jsは不要です)
+
+## 1. DBを作成してスキーマを流す
+
+1. ロリポップでMySQLデータベースを1つ作成(なければ)
+2. phpMyAdminを開き、対象DBを選択
+3. `backend/database/schema.sql` の内容を「SQL」タブに貼り付けて実行
+4. テーブルが6つ(trips, members, expenses, expense_members, settlements, expense_logs)
+   できていればOK
+
+## 2. backend/config/config.php を編集
+
+ロリポップのDB情報に書き換えます。
+
+```php
+'db' => [
+    'host'     => 'mysqlXXX.phy.lolipop.lan', // ユーザー専用ページに記載
+    'port'     => 3306,
+    'dbname'   => 'LAAXXXXXXX-xxxxx',
+    'user'     => 'LAAXXXXXXX',
+    'password' => '********',
+    'charset'  => 'utf8mb4',
+],
+```
+
+`cors_allowed_origins` は同一ドメインで動かすなら空配列 `[]` でOKです
+(開発中のみ `http://localhost:5173` を残してください)。
+
+## 3. Reactをビルドする(自分のPCで)
+
+```bash
+cd frontend
+npm install
+npm run build   # → frontend/dist が生成される
+```
+
+※ APIを別ドメインに置く場合のみ、ビルド前に `frontend/.env` に
+`VITE_API_BASE=https://あなたのドメイン/api` を設定してください。
+同一ドメインなら不要です。
+
+## 4. ファイルをアップロードする
+
+公開フォルダ(例: `/`)に以下の構成でアップロードします。
+
+```
+公開フォルダ/
+├── index.html          ← frontend/dist の中身をそのまま
+├── assets/             ← 〃
+├── .htaccess           ← deploy/root.htaccess をこの名前で設置
+├── api/                ← backend/api の中身(index.php と .htaccess を含む)
+│   ├── index.php
+│   ├── .htaccess
+│   ├── trips/ members/ expenses/ receipts/ settlement/ summary/ sync/
+├── config/             ← backend/config (.htaccessでアクセス拒否済み)
+├── lib/                ← backend/lib (〃)
+└── uploads/
+    ├── .htaccess       ← backend/uploads/.htaccess (PHP実行禁止)
+    └── receipts/       ← レシート画像保存先
+```
+
+ポイント:
+
+- `api/index.php` は `../lib/` `../config/` を参照するため、
+  **api・lib・config は同じ階層に並べてください**
+- `uploads/receipts` はパーミッションを **705または755(書き込み可)** に設定
+  (ロリポップFTPの属性変更で設定できます)
+- `database/` と `tests/` はアップロード不要です
+
+## 5. 動作確認
+
+1. `https://あなたのドメイン/api/trips/invite?code=TEST` にアクセス
+   → `{"ok":false,...招待コードに一致する旅行が見つかりません...}` と出れば
+   PHP+DB接続はOK(エラーJSONが返る=正常動作)
+2. `https://あなたのドメイン/` でアプリが表示される
+3. 旅行を作成 → 別のスマホで招待コード参加 → 支払い登録が数秒で同期されるか確認
+4. レシート撮影 → 金額候補が表示されるか確認
+   (初回OCRは言語データのダウンロードで数十秒かかることがあります)
+
+## 6. うまく動かないとき
+
+| 症状 | 確認すること |
+|---|---|
+| 画面が真っ白 | dist の中身を丸ごと上げたか / .htaccess を設置したか |
+| APIが404 | api/.htaccess がアップロードされているか(隠しファイル表示をON) |
+| DB接続エラー | config.php のDB情報 / ロリポップのDBホスト名 |
+| 画像アップ失敗 | uploads/receipts のパーミッション(書き込み可か) |
+| OCRが動かない | 通信環境。失敗しても手入力で登録できます |
+| ページ更新で404 | ルートの .htaccess (SPAフォールバック)を確認 |
+
+## セキュリティ上の注意
+
+- config/ lib/ には `.htaccess`(Require all denied)を同梱済みですが、
+  アップロード後に `https://ドメイン/config/config.php` へアクセスして
+  403になることを必ず確認してください
+- 招待コードを知っている人は誰でも参加できます。旅行メンバー以外に
+  コードを共有しないでください

@@ -1,0 +1,14 @@
+# MultiViewsが有効だと "trips/invite" のような拡張子なしURLを
+# Apacheが勝手に "trips/invite.php" に解決して直接実行してしまい、
+# index.phpのルーティングを迂回してFatal Errorになるため無効化する
+Options -MultiViews
+
+# すべての /api/* リクエストを index.php へ
+# (RewriteBaseは指定しない: /api でも /deploy/api でも
+#  このディレクトリ基準で index.php に正しく解決される)
+RewriteEngine On
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteRule ^ index.php [QSA,L]
+
+# JSON既定文字コード
+AddDefaultCharset utf-8

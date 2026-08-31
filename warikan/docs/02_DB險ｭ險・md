@@ -1,0 +1,98 @@
+# DB設計
+
+文字コードは `utf8mb4`。金額はすべて円の整数 (`INT UNSIGNED`)。
+削除は物理削除せず `deleted_flg TINYINT(1)` を 1 にする論理削除。
+差分同期のためすべての主要テーブルに `updated_at` を持たせ、インデックスを張る。
+
+## trips (旅行)
+
+| カラム | 型 | 説明 |
+|---|---|---|
+| id | INT UNSIGNED AI PK | 旅行ID |
+| name | VARCHAR(100) | 旅行名 |
+| start_date | DATE | 開始日 |
+| end_date | DATE | 終了日 |
+| invite_code | CHAR(8) UNIQUE | 招待コード (英大文字+数字、紛らわしい文字除外) |
+| owner_member_id | INT UNSIGNED NULL | 管理者メンバーID (作成後に設定) |
+| created_at / updated_at | DATETIME | |
+| deleted_flg | TINYINT(1) | 論理削除 |
+
+## members (メンバー)
+
+| カラム | 型 | 説明 |
+|---|---|---|
+| id | INT UNSIGNED AI PK | |
+| trip_id | INT UNSIGNED FK | |
+| name | VARCHAR(50) | 表示名 |
+| color | CHAR(7) | 表示色 (#RRGGBB) |
+| is_owner | TINYINT(1) | 管理者フラグ |
+| member_token | CHAR(64) | API認証用トークン (レスポンスには本人参加時のみ返す) |
+| created_at / updated_at / deleted_flg | | |
+
+## expenses (支払い)
+
+| カラム | 型 | 説明 |
+|---|---|---|
+| id | INT UNSIGNED AI PK | |
+| trip_id | INT UNSIGNED FK | |
+| paid_by_member_id | INT UNSIGNED | 支払った人 |
+| title | VARCHAR(100) | タイトル |
+| amount | INT UNSIGNED | 金額(円・整数・1以上) |
+| category | VARCHAR(20) | 食費/コンビニ/ガソリン/高速代/駐車場/宿泊/観光/買い出し/BBQ/その他 |
+| memo | TEXT NULL | |
+| expense_date | DATE | 支払い日 |
+| receipt_image_path | VARCHAR(255) NULL | 保存先相対パス |
+| ocr_text | MEDIUMTEXT NULL | OCR生テキスト |
+| ocr_amount_candidates | TEXT NULL | 金額候補JSON `[{"amount":3080,"label":"合計っぽい"}]` |
+| ocr_selected_amount | INT UNSIGNED NULL | ユーザーが選択した金額 |
+| ocr_status | ENUM('pending','success','failed','manual') | |
+| created_by_member_id / updated_by_member_id | INT UNSIGNED | 登録者/更新者 |
+| created_at / updated_at / deleted_flg | | |
+
+## expense_members (割り勘対象)
+
+| カラム | 型 | 説明 |
+|---|---|---|
+| id | INT UNSIGNED AI PK | |
+| expense_id | INT UNSIGNED FK | |
+| member_id | INT UNSIGNED FK | |
+| amount_share | INT UNSIGNED | 負担額(円)。端数は先頭メンバーから1円ずつ配分 |
+| created_at / deleted_flg | | |
+
+更新時は既存行を `deleted_flg=1` にして新規行を挿入(履歴が追える)。
+
+## settlements (精算)
+
+| カラム | 型 | 説明 |
+|---|---|---|
+| id | INT UNSIGNED AI PK | |
+| trip_id | INT UNSIGNED FK | |
+| from_member_id / to_member_id | INT UNSIGNED | 誰が→誰に |
+| amount | INT UNSIGNED | |
+| is_paid | TINYINT(1) | 精算済みフラグ |
+| paid_at | DATETIME NULL | 精算日時 |
+| checked_by_member_id | INT UNSIGNED NULL | チェックした人 |
+| created_at / updated_at | | |
+
+精算計算のたびに旅行の既存行を作り直すが、`(from,to)` ペアが一致する行の
+`is_paid` 状態は引き継ぐ(支払い追加後の再計算でチェックが消えないように)。
+
+## expense_logs (変更履歴)
+
+| カラム | 型 | 説明 |
+|---|---|---|
+| id | INT UNSIGNED AI PK | |
+| expense_id | INT UNSIGNED | |
+| action_type | ENUM('create','update','delete','restore') | |
+| before_json / after_json | MEDIUMTEXT NULL | 変更前後スナップショット(割り勘対象含む) |
+| operated_by_member_id | INT UNSIGNED | |
+| created_at | DATETIME | |
+
+## 主なインデックス
+
+- trips: invite_code(UNIQUE), updated_at
+- members: (trip_id, deleted_flg), member_token, updated_at
+- expenses: (trip_id, deleted_flg, expense_date), (trip_id, updated_at)
+- expense_members: (expense_id, deleted_flg), member_id
+- settlements: (trip_id), updated_at
+- expense_logs: (expense_id, created_at)

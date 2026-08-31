@@ -1,0 +1,94 @@
+# API設計
+
+## 共通仕様
+
+- ベースURL: `https://{ドメイン}/api/`
+- 形式: JSON (`Content-Type: application/json`)。画像アップロードのみ multipart/form-data
+- 認証: 参加時に発行される `member_token` を `X-Member-Token` ヘッダーに付与
+  (trips/create, trips/join, invite情報取得のみトークン不要)
+- レスポンス共通形式:
+  - 成功: `{"ok": true, "data": {...}}`
+  - 失敗: `{"ok": false, "error": {"code": "VALIDATION_ERROR", "message": "...", "fields": {...}}}`
+- HTTPステータス: 200 / 400(バリデーション) / 401(トークン不正) / 403(権限なし) / 404 / 500
+- ルーティング: `api/index.php` が `REQUEST_URI` を解析して各ハンドラーへ振り分け
+  (`.htaccess` の RewriteRule で `api/*` → `api/index.php`)
+
+## trips
+
+| メソッド/パス | 説明 | 主なパラメータ |
+|---|---|---|
+| POST /api/trips/create | 旅行作成+作成者メンバー登録 | name, start_date, end_date, member_name → trip, member(token付き) |
+| POST /api/trips/join | 招待コードで参加 | invite_code, member_name(新規) or member_id(既存として再参加) → member(token付き) |
+| GET /api/trips/invite?code=XXX | 参加前の旅行情報+メンバー一覧取得 | code |
+| GET /api/trips/{id} | 旅行詳細 | |
+| POST /api/trips/update | 旅行編集(管理者のみ) | trip_id, name, start_date, end_date |
+| POST /api/trips/delete | 旅行削除(管理者のみ・論理削除) | trip_id |
+
+## members
+
+| メソッド/パス | 説明 |
+|---|---|
+| GET /api/members?trip_id=xxx | メンバー一覧 |
+| POST /api/members/create | メンバー追加 (name, color) 同名警告は `warning` フィールドで返す |
+| POST /api/members/update | 表示名/色/管理者設定の変更 |
+| POST /api/members/delete | 論理削除 (支払いに登場するメンバーは削除不可 → 409) |
+
+## expenses
+
+| メソッド/パス | 説明 |
+|---|---|
+| GET /api/expenses?trip_id=xxx | 一覧。`category, member_id, date_from, date_to, q, sort(created|amount|date), order` で絞込/検索/ソート |
+| GET /api/expenses/{id} | 詳細(割り勘対象・履歴付き) |
+| POST /api/expenses/create | 登録。`participant_member_ids[]` 必須。expense_members へ均等割+端数配分。expense_logs へ create 記録 |
+| POST /api/expenses/update | 更新。before/after を expense_logs へ記録 |
+| POST /api/expenses/delete | 論理削除+ログ記録 |
+
+## receipts
+
+| メソッド/パス | 説明 |
+|---|---|
+| POST /api/receipts/upload | multipart画像アップロード。image/jpeg,png,webp,heicのみ・上限10MB。`{path, url}` を返す |
+| POST /api/receipts/ocr | OCR結果保存 (expense作成前でも呼べるよう expense_id 任意)。ocr_text, candidates, selected_amount, status |
+| POST /api/receipts/retry-ocr | ocr_status を pending に戻す(クライアント再実行用) |
+
+※ OCR処理自体はブラウザ内 Tesseract.js で実行。このAPIは結果の永続化を担う。
+
+## settlement
+
+| メソッド/パス | 説明 |
+|---|---|
+| GET /api/settlement?trip_id=xxx | 各メンバーの支払計/負担額/差額+最少送金案。settlements テーブルを更新して返す(is_paid引き継ぎ) |
+| POST /api/settlement/paid | settlement_id を精算済みに (paid_at, checked_by 記録) |
+| POST /api/settlement/unpaid | 未精算に戻す |
+
+## summary
+
+| メソッド/パス | 説明 |
+|---|---|
+| GET /api/summary?trip_id=xxx | 総支出/1人あたり/カテゴリ別/日付別/支払者別/未精算一覧/レシート件数/OCR件数 |
+
+## sync
+
+```
+GET /api/sync?trip_id=xxx&since=2026-08-26 12:00:00
+```
+
+`since`(前回のサーバー時刻) 以降に `updated_at` が変化したデータだけを返す差分API。
+
+```json
+{
+  "ok": true,
+  "data": {
+    "server_time": "2026-08-26 12:00:05",
+    "trip": {…} | null,
+    "expenses": [ …追加/更新分(deleted_flg=1の行も含む=削除通知) ],
+    "members": [ …変更分 ],
+    "settlements": [ …変更分 ],
+    "has_changes": true
+  }
+}
+```
+
+- 削除も「`deleted_flg=1` の行が updated_at 更新されて返る」ことで伝搬する
+- `since` 未指定時は全件返却(初回ロード)
+- クライアントは返ってきた `server_time` を次回の `since` に使う(時計ずれ対策)

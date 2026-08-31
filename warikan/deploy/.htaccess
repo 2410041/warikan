@@ -1,0 +1,21 @@
+# ================================================
+# ロリポップの /deploy/ フォルダ直下に「.htaccess」という名前で設置してください
+# React(SPA)のルーティング用:
+#   既存ファイル・既存ディレクトリはそのまま返し、
+#   存在しないパスだけ index.html に返す
+# (assetsのJS/CSSは実ファイルなので index.html に転送されない)
+# ================================================
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteBase /deploy/
+
+  # 実在するファイル・ディレクトリはそのまま返す
+  RewriteCond %{REQUEST_FILENAME} -f [OR]
+  RewriteCond %{REQUEST_FILENAME} -d
+  RewriteRule ^ - [L]
+
+  # それ以外(SPAのルート)は index.html へ
+  RewriteRule ^ index.html [L]
+</IfModule>
+
+AddDefaultCharset utf-8
